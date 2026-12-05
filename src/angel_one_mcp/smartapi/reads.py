@@ -15,7 +15,7 @@ ORDERS = f'{SECURE}/order/v1'
 MASTER_URL = 'https://margincalculator.angelone.in/OpenAPI_File/files/OpenAPIScripMaster.json'
 
 
-def search_master(http: httpx.Client, exchange: str, query: str, limit: int, offset: int) -> dict:
+def search_master(http: httpx.Client, exchange: str, query: str) -> list[dict]:
     """Filter Angel One's public dump before sending results to the MCP client."""
     deadline = monotonic() + 45
     raw = bytearray()
@@ -34,17 +34,14 @@ def search_master(http: httpx.Client, exchange: str, query: str, limit: int, off
     segment_alias = {'NSE': 'NSE_CM', 'NFO': 'NSE_FO', 'BSE': 'BSE_CM', 'BFO': 'BSE_FO'}.get(exchange)
     segments = {exchange, segment_alias}
     keys = ('token', 'symbol', 'name', 'expiry', 'strike', 'lotsize', 'instrumenttype', 'exch_seg', 'tick_size')
-    total = 0
     items = []
     for record in records:
         if not isinstance(record, dict) or str(record.get('exch_seg', '')).upper() not in segments:
             continue
         if not any(query in str(record.get(key, '')).upper() for key in ('token', 'symbol', 'name')):
             continue
-        if offset <= total < offset + limit:
-            items.append({key: record[key] for key in keys if isinstance(record.get(key), (str, int, float))})
-        total += 1
-    return {'total': total, 'items': items, 'next_offset': offset + limit if offset + limit < total else None}
+        items.append({key: record[key] for key in keys if isinstance(record.get(key), (str, int, float))})
+    return items
 
 
 class AccountView(str, Enum):
@@ -170,6 +167,6 @@ class SmartAPIReads(SmartAPI):
         return self._authenticated('GET', ACCOUNT_PATHS[view], view.value)
 
     def order_details(self, order_id: str):
-        if not re.fullmatch(r'[A-Za-z0-9_-]{1,80}', order_id):
+        if not re.fullmatch(r'[A-Za-z0-9_-]+', order_id):
             raise BrokerError('Invalid SmartAPI order ID')
         return self._authenticated('GET', f'{ORDERS}/details/{order_id}', 'order details')

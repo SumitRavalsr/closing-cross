@@ -54,6 +54,7 @@ def test_market_ticks_and_order_updates_share_private_session(monkeypatch, strea
         assert headers['x-client-code'] == 'mock-client'
         assert headers['x-feed-token'] == 'mock-feed'
         assert json.loads(socket.recv(timeout=2)) == {
+            'correlationID': 'abcde12345',
             'action': 1, 'params': {'mode': 3, 'tokenList': [{'exchangeType': 1, 'tokens': ['3045']}]},
         }
         tick = bytearray(379)
@@ -74,7 +75,8 @@ def test_market_ticks_and_order_updates_share_private_session(monkeypatch, strea
 
     async def exercise(server):
         _, ticks = await server.call_tool('market_ticks', {
-            'exchange_tokens': {'NSE': ['3045']}, 'mode': 'SNAP_QUOTE', 'seconds': 2, 'limit': 1,
+            'tokenList': [{'exchangeType': 1, 'tokens': ['3045']}], 'mode': 3,
+            'correlationID': 'abcde12345', 'seconds': 2, 'limit': 1,
         })
         tick, = ticks['data']
         assert tick['last_traded_price_raw'] == 19450

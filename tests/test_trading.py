@@ -24,7 +24,7 @@ def trading(monkeypatch, tmp_path):
 
 ORDER = {
     'variety': 'NORMAL', 'exchange': 'NSE', 'tradingsymbol': 'SBIN-EQ', 'symboltoken': '3045',
-    'ordertype': 'LIMIT', 'producttype': 'DELIVERY', 'duration': 'DAY', 'quantity': 2, 'price': '195.25',
+    'ordertype': 'LIMIT', 'producttype': 'DELIVERY', 'duration': 'DAY', 'quantity': '2', 'price': '195.25',
 }
 
 
@@ -51,17 +51,17 @@ def test_order_tools_forward_documented_payloads(trading):
         _, status = await server.call_tool('server_status', {})
         assert status['broker_access'] == 'trading_enabled'
         with pytest.raises(ToolError):
-            await server.call_tool('place_order', {'order': {**ORDER, 'transactiontype': 'BUY', 'price': '0'}})
+            await server.call_tool('place_order', {'order': ORDER})
         assert calls == []
         for side in ('BUY', 'SELL'):
             _, result = await server.call_tool('place_order', {'order': {**ORDER, 'transactiontype': side}})
             assert result == {'data': {'orderid': '100', 'uniqueorderid': 'uid-100'}}
         await server.call_tool('modify_order', {'order': {**ORDER, 'orderid': '100'}})
-        await server.call_tool('cancel_order', {'order_id': '100', 'variety': 'NORMAL'})
+        await server.call_tool('cancel_order', {'orderid': '100', 'variety': 'NORMAL'})
 
     with httpx.Client(transport=httpx.MockTransport(upstream)) as http:
         asyncio.run(exercise(create_server(http)))
-    payload = {**ORDER, 'quantity': '2'}
+    payload = ORDER
     base = '/rest/secure/angelbroking/order/v1'
     assert calls == [
         (f'{base}/placeOrder', {**payload, 'transactiontype': 'BUY'}),
@@ -132,7 +132,7 @@ def test_additional_account_actions(trading):
         return httpx.Response(200, json={'status': True, 'data': data})
 
     async def exercise(server):
-        rule = {'symboltoken': '3045', 'exchange': 'NSE', 'price': '195', 'triggerprice': '196', 'qty': 2}
+        rule = {'symboltoken': '3045', 'exchange': 'NSE', 'price': '195', 'triggerprice': '196', 'qty': '2'}
         position = {
             'exchange': 'NSE', 'symboltoken': '3045', 'tradingsymbol': 'SBIN-EQ', 'symbolname': 'SBIN',
             'oldproducttype': 'DELIVERY', 'newproducttype': 'INTRADAY', 'transactiontype': 'BUY', 'quantity': 2,
@@ -143,14 +143,14 @@ def test_additional_account_actions(trading):
         await server.call_tool('create_gtt_rule', {'rule': dict(rule, tradingsymbol='SBIN-EQ',
                                                               transactiontype='BUY', producttype='DELIVERY')})
         await server.call_tool('modify_gtt_rule', {'rule': dict(rule, id='123')})
-        await server.call_tool('cancel_gtt_rule', {'rule_id': '123', 'exchange': 'NSE', 'token': '3045'})
+        await server.call_tool('cancel_gtt_rule', {'id': '123', 'exchange': 'NSE', 'symboltoken': '3045'})
         await server.call_tool('convert_position', {'position': position})
-        await server.call_tool('initiate_edis', {'isin': 'INE062A01020', 'quantity': 2})
+        await server.call_tool('initiate_edis', {'isin': 'INE062A01020', 'quantity': '2'})
         await server.call_tool('generate_edis_tpin', {
-            'dp_id': '12345', 'request_id': '67890', 'boid': '11223344', 'pan': 'AAAAA0000A',
+            'dpId': '12345', 'ReqId': '67890', 'boid': '11223344', 'pan': 'AAAAA0000A',
         })
         await server.call_tool('logout_broker_session', {})
-        await server.call_tool('last_traded_price', {'exchange': 'NSE', 'symbol': 'SBIN-EQ', 'token': '3045'})
+        await server.call_tool('last_traded_price', {'exchange': 'NSE', 'tradingsymbol': 'SBIN-EQ', 'symboltoken': '3045'})
 
     with httpx.Client(transport=httpx.MockTransport(upstream)) as http:
         asyncio.run(exercise(create_server(http)))

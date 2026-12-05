@@ -7,6 +7,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 
 from angel_one_mcp.server import create_server
 from angel_one_mcp.smartapi.client import HISTORY, LOGIN, SEARCH
+from angel_one_mcp.smartapi.reads import Read
 
 
 def test_mcp_fixed_reads_and_session_recovery(tmp_path, monkeypatch):
@@ -20,6 +21,19 @@ def test_mcp_fixed_reads_and_session_recovery(tmp_path, monkeypatch):
     clock = iter(range(100, 1000, 30))
     monkeypatch.setattr('angel_one_mcp.smartapi.reads.monotonic', lambda: next(clock))
     requests = []
+    candle = ['2026-11-18T09:15:00+05:30', 100_000_000_001, 100_000_000_004,
+              100_000_000_000, 100_000_000_003, 100_000_000_000]
+    candles = [candle] * 5_500
+    assert len(json.dumps(candles)) > 500_000
+    historical_request = {
+        'exchange': 'NSE', 'symboltoken': '2885', 'interval': 'FIVE_MINUTE',
+        'fromdate': '2026-08-12 09:15', 'todate': '2026-11-19 15:30',
+    }
+    margin_request = {'positions': [
+        {'exchange': 'NFO', 'token': '67308', 'qty': 50, 'price': 0,
+         'productType': 'INTRADAY', 'tradeType': 'SELL', 'orderType': 'MARKET'},
+    ]}
+    gtt_request = {'status': ['NEW', 'ACTIVE'], 'page': 1, 'count': 125}
 
     def upstream(request):
         assert request.url.host == 'apiconnect.angelone.in'
@@ -33,7 +47,7 @@ def test_mcp_fixed_reads_and_session_recovery(tmp_path, monkeypatch):
         assert request.headers['Authorization'] == 'Bearer mock-jwt'
         if path == SEARCH:
             assert request.method == 'POST'
-            assert json.loads(request.content) == {'exchange': 'NSE', 'searchscrip': 'RELIANCE'}
+            assert json.loads(request.content) == {'exchange': 'NSE', 'searchscrip': 'reliance'}
             if requests.count(SEARCH) == 1:
                 return httpx.Response(200, json={'status': False, 'errorCode': 'AG8002', 'message': 'upstream text'})
             return httpx.Response(200, json={'status': True, 'data': [{
@@ -41,14 +55,14 @@ def test_mcp_fixed_reads_and_session_recovery(tmp_path, monkeypatch):
             }]})
         if path == HISTORY:
             assert request.method == 'POST'
-            assert json.loads(request.content) == {
-                'exchange': 'NSE', 'symboltoken': '2885', 'interval': 'ONE_DAY',
-                'fromdate': '2026-11-18 09:15', 'todate': '2026-11-19 15:30',
-            }
-            return httpx.Response(200, json={'status': True, 'data': [
-                ['2026-11-18T00:00:00+05:30', 100, 104, 99, 103, 1000],
-                ['2026-11-19T00:00:00+05:30', 103, 105, 102, 105, 1200],
-            ]})
+            assert json.loads(request.content) == historical_request
+            return httpx.Response(200, json={'status': True, 'data': candles})
+        if path == Read.MARGIN.value:
+            assert json.loads(request.content) == margin_request
+            return httpx.Response(200, json={'status': True, 'data': {}})
+        if path == Read.GTT_LIST.value:
+            assert json.loads(request.content) == gtt_request
+            return httpx.Response(200, json={'status': True, 'data': []})
         assert path.endswith('/getHolding') and request.method == 'GET'
         return httpx.Response(302, headers={'Location': 'https://other.invalid/'})
 
@@ -63,19 +77,17 @@ def test_mcp_fixed_reads_and_session_recovery(tmp_path, monkeypatch):
         assert result['status'] == 'ok'
         assert result['broker_access'] == 'trading_enabled'
         assert not requests
-        _, result = await server.call_tool('search_instruments', {'exchange': 'NSE', 'query': 'reliance'})
+        _, result = await server.call_tool('search_instruments', {'exchange': 'NSE', 'searchscrip': 'reliance'})
         assert result == {'data': [{'symboltoken': '2885'}]}
-        _, historical = await server.call_tool('historical_data', {
-            'exchange': 'NSE', 'token': '2885', 'interval': 'ONE_DAY',
-            'start': '2026-11-18T09:15', 'end': '2026-11-19T15:30', 'limit': 1,
-        })
-        assert historical['data']['total'] == 2
-        assert historical['data']['next_offset'] == 1
+        assert set(tools['historical_data'].inputSchema['properties']) == {*historical_request, 'kind'}
+        _, historical = await server.call_tool('historical_data', historical_request)
+        assert historical == {'data': candles}
+        await server.call_tool('estimate_margin', margin_request)
+        await server.call_tool('gtt_rules', gtt_request)
         with pytest.raises(ToolError, match='302'):
             await server.call_tool('account_snapshot', {'view': 'holdings'})
-        assert requests[:4] == [LOGIN, SEARCH, LOGIN, SEARCH]
-        assert requests[4] == HISTORY
-        assert len(requests) == 6
+        assert requests[:-1] == [LOGIN, SEARCH, LOGIN, SEARCH, HISTORY, Read.MARGIN.value, Read.GTT_LIST.value]
+        assert len(requests) == 8
 
     with httpx.Client(transport=httpx.MockTransport(upstream), follow_redirects=True) as http:
         asyncio.run(exercise(create_server(http)))

@@ -13,20 +13,17 @@ from angel_one_mcp.smartapi.reads import _clean
 
 MARKET_STREAM = 'wss://smartapisocket.angelone.in/smart-stream'
 ORDER_STREAM = 'wss://tns.angelone.in/smart-order-update'
-STREAM_EXCHANGES = {'NSE': 1, 'NFO': 2, 'BSE': 3, 'BFO': 4, 'MCX': 5, 'NCDEX': 7, 'CDS': 13}
-STREAM_MODES = {'LTP': 1, 'QUOTE': 2, 'SNAP_QUOTE': 3}
 PACKET_SIZES = {1: 51, 2: 123, 3: 379}
 
 
-def market_subscription(exchange_tokens: dict[str, list[str]], mode: str) -> str:
-    return json.dumps({
+def market_subscription(token_list: list[dict], mode: int, correlation_id: str | None) -> str:
+    request = {
         'action': 1,
-        'params': {
-            'mode': STREAM_MODES[mode],
-            'tokenList': [{'exchangeType': STREAM_EXCHANGES[exchange], 'tokens': tokens}
-                          for exchange, tokens in exchange_tokens.items()],
-        },
-    })
+        'params': {'mode': mode, 'tokenList': token_list},
+    }
+    if correlation_id is not None:
+        request['correlationID'] = correlation_id
+    return json.dumps(request)
 
 
 def _market_tick(packet: bytes) -> dict:

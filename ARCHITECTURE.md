@@ -4,7 +4,7 @@ The repository contains one Python service. Broker requests run against Angel On
 
 | Path | Responsibility |
 | --- | --- |
-| `src/angel_one_mcp/server.py` | MCP routing, typed tools, input validation, paging, and response limits |
+| `src/angel_one_mcp/server.py` | MCP routing, SmartAPI request schemas, and tool registration |
 | `src/angel_one_mcp/smartapi/` | Credential loading, authentication, allowlisted HTTPS actions and reads, and WebSocket capture |
 | src/angel_one_mcp/socket_transport.py | Private socket listener with separate MCP protocol sessions |
 | 	ests/ | Mocked broker requests and MCP security checks |

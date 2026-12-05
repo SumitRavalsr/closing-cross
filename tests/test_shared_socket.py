@@ -65,7 +65,7 @@ def test_shared_socket_keeps_two_mcp_sessions_and_one_broker_login(tmp_path, mon
             async with client(connect) as second:
                 listed = await first(2, 'tools/list')
                 assert any(row['name'] == 'market_quote' for row in listed['tools'])
-                search = {'name': 'search_instruments', 'arguments': {'exchange': 'NSE', 'query': 'RELIANCE'}}
+                search = {'name': 'search_instruments', 'arguments': {'exchange': 'NSE', 'searchscrip': 'RELIANCE'}}
                 results = await asyncio.gather(first(3, 'tools/call', search), second(3, 'tools/call', search))
                 assert all(row['structuredContent']['data'] == [{'symboltoken': '2885'}] for row in results)
                 assert requests == [LOGIN, SEARCH, SEARCH]

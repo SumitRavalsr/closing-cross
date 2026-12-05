@@ -1,9 +1,6 @@
 import argparse
 import asyncio
-import json
 import os
-from datetime import date, datetime, timedelta
-from decimal import Decimal
 from ipaddress import IPv4Address
 from pathlib import Path
 from threading import Lock
@@ -16,7 +13,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import BaseModel, ConfigDict, Field
 
 from angel_one_mcp.http_transport import RequireBearerToken
 
@@ -27,169 +24,116 @@ from angel_one_mcp.smartapi.reads import AccountView, Read, search_master
 from angel_one_mcp.smartapi.errors import BrokerError
 from angel_one_mcp.smartapi.streams import capture_stream, market_subscription
 
-Exchange = Literal['NSE', 'NFO', 'BSE', 'BFO', 'MCX', 'CDS', 'NCDEX']
-Token = Annotated[str, StringConstraints(pattern=r'^[0-9]{1,20}$')]
-Symbol = Annotated[str, StringConstraints(pattern=r'^[A-Za-z0-9&._ -]{1,60}$')]
-Product = Literal['CARRYFORWARD', 'INTRADAY', 'DELIVERY', 'MARGIN', 'BO', 'CO']
-Side = Literal['BUY', 'SELL']
-Quantity = Annotated[int, Field(gt=0, le=10_000_000)]
-Price = Annotated[float, Field(ge=0, le=10_000_000, allow_inf_nan=False)]
-ExpiryBucket = Literal['NEAR', 'NEXT', 'FAR']
-PageSize = Annotated[int, Field(ge=1, le=100)]
-Offset = Annotated[int, Field(ge=0, le=100_000)]
-OrderID = Annotated[str, StringConstraints(pattern=r'^[A-Za-z0-9_-]{1,80}$')]
-OrderVariety = Literal['NORMAL', 'STOPLOSS', 'ROBO', 'AMO']
-OrderType = Literal['MARKET', 'LIMIT', 'STOPLOSS_LIMIT', 'STOPLOSS_MARKET']
-BrokerPrice = Annotated[Decimal, Field(ge=0, allow_inf_nan=False)]
-PositivePrice = Annotated[Decimal, Field(gt=0, allow_inf_nan=False)]
-GTTExchange = Literal['NSE', 'BSE']
-StreamSeconds = Annotated[int, Field(ge=1, le=15)]
-StreamLimit = Annotated[int, Field(ge=1, le=20)]
-
-INTERVAL_DAYS = {
-    'ONE_MINUTE': 30, 'THREE_MINUTE': 60, 'FIVE_MINUTE': 100, 'TEN_MINUTE': 100,
-    'FIFTEEN_MINUTE': 200, 'THIRTY_MINUTE': 200, 'ONE_HOUR': 400, 'ONE_DAY': 2000,
-}
-Interval = Literal['ONE_MINUTE', 'THREE_MINUTE', 'FIVE_MINUTE', 'TEN_MINUTE',
-                   'FIFTEEN_MINUTE', 'THIRTY_MINUTE', 'ONE_HOUR', 'ONE_DAY']
-MOVERS = {'price_gainers': 'PercPriceGainers', 'price_losers': 'PercPriceLosers',
-          'oi_gainers': 'PercOIGainers', 'oi_losers': 'PercOILosers'}
-BUILDUP = {'long_buildup': 'Long Built Up', 'short_buildup': 'Short Built Up',
-           'short_covering': 'Short Covering', 'long_unwinding': 'Long Unwinding'}
-
-
-class MarginPosition(BaseModel):
-    model_config = ConfigDict(extra='forbid')
-    exchange: Exchange
-    token: Token
-    quantity: Quantity
-    price: Price
-    product: Product
-    side: Side
-
-
-class ChargeOrder(MarginPosition):
-    symbol: Symbol
+Number = str | int | Annotated[float, Field(allow_inf_nan=False)]
+Identifier = str | int
+CaptureCount = Annotated[int, Field(gt=0)]
 
 
 class BrokerPayload(BaseModel):
-    model_config = ConfigDict(extra='forbid')
+    model_config = ConfigDict(extra='allow')
 
     def to_payload(self) -> dict:
-        payload = self.model_dump(mode='json', exclude_none=True)
-        for key in ('quantity', 'disclosedquantity', 'qty', 'disclosedqty', 'timeperiod'):
-            if key in payload:
-                payload[key] = str(payload[key])
-        return payload
+        return self.model_dump(mode='json', exclude_unset=True)
+
+
+class MarginPosition(BrokerPayload):
+    exchange: str
+    token: Identifier
+    qty: Number
+    productType: str
+    tradeType: str
+    price: Number | None = None
+    orderType: str | None = None
+
+
+class ChargeOrder(BrokerPayload):
+    exchange: str
+    token: Identifier
+    symbol_name: str
+    quantity: Number
+    price: Number
+    product_type: str
+    transaction_type: str
+
+
+class TokenGroup(BrokerPayload):
+    exchangeType: int
+    tokens: list[Identifier]
 
 
 class OrderTerms(BrokerPayload):
-    variety: OrderVariety
-    exchange: Exchange
-    tradingsymbol: Symbol
-    symboltoken: Token
-    ordertype: OrderType
-    producttype: Product
-    duration: Literal['DAY', 'IOC']
-    quantity: Quantity
-    price: BrokerPrice
-    triggerprice: BrokerPrice | None = None
-    disclosedquantity: Annotated[int, Field(ge=0)] | None = None
-    squareoff: BrokerPrice | None = None
-    stoploss: BrokerPrice | None = None
-    trailingstoploss: BrokerPrice | None = None
-
-    @model_validator(mode='after')
-    def validate_prices(self):
-        if self.ordertype in ('LIMIT', 'STOPLOSS_LIMIT') and self.price == 0:
-            raise ValueError('Limit orders require a positive price')
-        if self.ordertype in ('STOPLOSS_LIMIT', 'STOPLOSS_MARKET') and not self.triggerprice:
-            raise ValueError('Stop-loss orders require a positive triggerprice')
-        return self
+    variety: str
+    exchange: str
+    tradingsymbol: str
+    symboltoken: Identifier
+    ordertype: str
+    producttype: str
+    duration: str
+    quantity: Number
+    price: Number | None = None
+    triggerprice: Number | None = None
+    disclosedquantity: Number | None = None
+    squareoff: Number | None = None
+    stoploss: Number | None = None
+    trailingStopLoss: Number | None = None
+    ordertag: str | None = None
+    scripconsent: str | None = None
 
 
 class PlaceOrder(OrderTerms):
-    transactiontype: Side
-    ordertag: Annotated[str, StringConstraints(min_length=1, max_length=19)] | None = None
-    scripconsent: Literal['yes', 'no'] | None = None
+    transactiontype: str
 
 
 class ModifyOrder(OrderTerms):
-    orderid: OrderID
+    orderid: Identifier
 
 
 class PositionConversion(BrokerPayload):
-    exchange: Exchange
-    symboltoken: Token
-    tradingsymbol: Symbol
-    oldproducttype: Product
-    newproducttype: Product
-    transactiontype: Side
-    quantity: Quantity
-    type: Literal['DAY', 'CF']
-    symbolname: Symbol
-    instrumenttype: Annotated[str, StringConstraints(max_length=30)]
-    priceden: Token
-    pricenum: Token
-    genden: Token
-    gennum: Token
-    precision: Token
-    multiplier: Annotated[str, StringConstraints(pattern=r'^-?[0-9]{1,20}$')]
-    boardlotsize: Token
-    buyqty: Token
-    sellqty: Token
-    buyamount: BrokerPrice
-    sellamount: BrokerPrice
+    exchange: str
+    symboltoken: Identifier
+    tradingsymbol: str
+    oldproducttype: str
+    newproducttype: str
+    transactiontype: str
+    quantity: Number
+    type: str
+    symbolname: str | None = None
+    instrumenttype: str | None = None
+    priceden: Number | None = None
+    pricenum: Number | None = None
+    genden: Number | None = None
+    gennum: Number | None = None
+    precision: Number | None = None
+    multiplier: Number | None = None
+    boardlotsize: Number | None = None
+    buyqty: Number | None = None
+    sellqty: Number | None = None
+    buyamount: Number | None = None
+    sellamount: Number | None = None
 
 
 class GTTTerms(BrokerPayload):
-    exchange: GTTExchange
-    symboltoken: Token
-    price: PositivePrice
-    triggerprice: PositivePrice
-    qty: Quantity
-    disclosedqty: Annotated[int, Field(ge=0)] | None = None
-    timeperiod: Annotated[int, Field(gt=0)] | None = None
+    exchange: str
+    symboltoken: Identifier
+    price: Number
+    triggerprice: Number
+    qty: Number
+    disclosedqty: Number | None = None
+    timeperiod: Number | None = None
 
 
 class CreateGTTRule(GTTTerms):
-    tradingsymbol: Symbol
-    transactiontype: Side
-    producttype: Literal['DELIVERY', 'MARGIN']
+    tradingsymbol: str
+    transactiontype: str
+    producttype: str
 
 
 class ModifyGTTRule(GTTTerms):
-    id: Token
-
-
-def _range(start: datetime, end: datetime, interval: Interval) -> tuple[str, str]:
-    if start.tzinfo is not None or end.tzinfo is not None:
-        raise ToolError('Supply timestamps in IST without a UTC offset')
-    if start > end or end - start > timedelta(days=INTERVAL_DAYS[interval]):
-        raise ToolError(f'Use an ordered date range of at most {INTERVAL_DAYS[interval]} days')
-    return start.strftime('%Y-%m-%d %H:%M'), end.strftime('%Y-%m-%d %H:%M')
-
-
-def _page(value, limit: int, offset: int):
-    if isinstance(value, list):
-        return {'total': len(value), 'items': value[offset:offset + limit],
-                'next_offset': offset + limit if offset + limit < len(value) else None}
-    if isinstance(value, dict):
-        return {key: _page(item, limit, offset) for key, item in value.items()}
-    return value
+    id: Identifier
 
 
 def _result(value) -> dict[str, Any]:
-    if len(json.dumps(value, ensure_ascii=True)) > 500_000:
-        raise ToolError('Result exceeds the MCP size limit. Narrow the query or use a smaller page')
     return {'data': value}
-
-
-def _validate_quote_tokens(exchange_tokens: dict[Exchange, list[Token]]) -> None:
-    if not exchange_tokens or any(not tokens for tokens in exchange_tokens.values()):
-        raise ToolError('Supply at least one token for each requested exchange')
-    if sum(map(len, exchange_tokens.values())) > 50:
-        raise ToolError('Supply at most 50 tokens')
 
 
 class AngelMCP(FastMCP):
@@ -264,139 +208,113 @@ def create_server(http: httpx.Client, *, public_ip: IPv4Address | None = None) -
                 raise ToolError(str(error)) from None
 
     @broker_tool
-    async def search_instruments(exchange: Exchange, query: Symbol) -> dict[str, Any]:
+    async def search_instruments(exchange: str, searchscrip: str) -> dict[str, Any]:
         """Find tradable symbols and instrument tokens on an exchange."""
-        query = query.strip().upper()
-        if not query:
-            raise ToolError('Supply a symbol or instrument name')
-        return _result(await call('read', Read.SEARCH, {'exchange': exchange, 'searchscrip': query}))
+        return _result(await call('read', Read.SEARCH, {'exchange': exchange, 'searchscrip': searchscrip}))
 
     @broker_tool
-    async def instrument_master(exchange: Exchange, query: Symbol, limit: PageSize = 50, offset: Offset = 0) -> dict[str, Any]:
+    async def instrument_master(exchange: str, query: str) -> dict[str, Any]:
         """Search the public instrument master by symbol, name or token, including derivative metadata."""
         query = query.strip().upper()
         if not query:
             raise ToolError('Supply a symbol, instrument name, or token')
         try:
-            return _result(await anyio.to_thread.run_sync(search_master, http, exchange, query, limit, offset))
+            return _result(await anyio.to_thread.run_sync(search_master, http, exchange, query))
         except BrokerError as error:
             raise ToolError(str(error)) from None
 
     @broker_tool
-    async def market_quote(exchange_tokens: dict[Exchange, list[Token]], mode: Literal['LTP', 'OHLC', 'FULL'] = 'FULL') -> dict[str, Any]:
-        """Fetch a live quote snapshot for up to 50 instrument tokens across exchanges."""
-        _validate_quote_tokens(exchange_tokens)
-        return _result(await call('read', Read.QUOTE, {'mode': mode, 'exchangeTokens': exchange_tokens}))
+    async def market_quote(exchangeTokens: dict[str, list[Identifier]], mode: str = 'FULL') -> dict[str, Any]:
+        """Fetch a live quote snapshot using SmartAPI mode and exchangeTokens."""
+        return _result(await call('read', Read.QUOTE, {'mode': mode, 'exchangeTokens': exchangeTokens}))
 
     @broker_tool
-    async def market_ticks(exchange_tokens: dict[Exchange, list[Token]],
-                           mode: Literal['LTP', 'QUOTE', 'SNAP_QUOTE'] = 'LTP',
-                           seconds: StreamSeconds = 5, limit: StreamLimit = 10) -> dict[str, Any]:
-        """Collect a bounded sample from SmartAPI WebSocket 2.0. Prices are raw exchange integers."""
-        _validate_quote_tokens(exchange_tokens)
-        return _result(await stream(seconds, limit, market_subscription(exchange_tokens, mode)))
+    async def market_ticks(tokenList: list[TokenGroup], mode: int = 1, correlationID: str | None = None,
+                           seconds: CaptureCount = 5, limit: CaptureCount = 10) -> dict[str, Any]:
+        """Collect SmartAPI WebSocket 2.0 ticks using numeric subscription mode and exchangeType."""
+        subscription = market_subscription([group.to_payload() for group in tokenList], mode, correlationID)
+        return _result(await stream(seconds, limit, subscription))
 
     @broker_tool
-    async def order_updates(seconds: StreamSeconds = 10, limit: StreamLimit = 10) -> dict[str, Any]:
+    async def order_updates(seconds: CaptureCount = 10, limit: CaptureCount = 10) -> dict[str, Any]:
         """Collect new account order events during a bounded WebSocket capture window."""
         return _result(await stream(seconds, limit))
 
     @broker_tool
-    async def last_traded_price(exchange: Exchange, symbol: Symbol, token: Token) -> dict[str, Any]:
+    async def last_traded_price(exchange: str, tradingsymbol: str, symboltoken: Identifier) -> dict[str, Any]:
         """Fetch last traded price and OHLC for a single SmartAPI instrument."""
         return _result(await call('read', Read.LTP, {
-            'exchange': exchange, 'tradingsymbol': symbol, 'symboltoken': token,
+            'exchange': exchange, 'tradingsymbol': tradingsymbol, 'symboltoken': symboltoken,
         }))
 
     @broker_tool
-    async def historical_data(exchange: Exchange, token: Token, interval: Interval, start: datetime, end: datetime,
-                        kind: Literal['candles', 'open_interest'] = 'candles',
-                        limit: PageSize = 100, offset: Offset = 0) -> dict[str, Any]:
-        """Fetch historical OHLCV candles or open interest. Use IST timestamps like 2026-11-19T09:15."""
-        start_text, end_text = _range(start, end, interval)
+    async def historical_data(exchange: str, symboltoken: Identifier, interval: str, fromdate: str, todate: str,
+                              kind: Literal['candles', 'open_interest'] = 'candles') -> dict[str, Any]:
+        """Return the full SmartAPI historical response. Supply fromdate and todate as YYYY-MM-DD HH:MM IST."""
         endpoint = Read.CANDLES if kind == 'candles' else Read.HISTORICAL_OI
-        rows = await call('read', endpoint, {
-            'exchange': exchange, 'symboltoken': token, 'interval': interval,
-            'fromdate': start_text, 'todate': end_text,
-        })
-        if not isinstance(rows, list):
-            raise ToolError('SmartAPI returned invalid historical rows')
-        return _result(_page(rows, limit, offset))
+        return _result(await call('read', endpoint, {
+            'exchange': exchange, 'symboltoken': symboltoken, 'interval': interval,
+            'fromdate': fromdate, 'todate': todate,
+        }))
 
     @broker_tool
-    async def option_greeks(underlying: Symbol, expiry: date, limit: PageSize = 100, offset: Offset = 0) -> dict[str, Any]:
-        """Get NSE option Greeks and implied volatility by underlying and expiry date."""
-        months = ('JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC')
-        payload = {'name': underlying.strip().upper(),
-                   'expirydate': f'{expiry.day:02}{months[expiry.month - 1]}{expiry.year:04}'}
-        return _result(_page(await call('read', Read.GREEKS, payload), limit, offset))
+    async def option_greeks(name: str, expirydate: str) -> dict[str, Any]:
+        """Get NSE option Greeks. Supply expirydate in SmartAPI format, for example 25JUL2024."""
+        return _result(await call('read', Read.GREEKS, {'name': name, 'expirydate': expirydate}))
 
     @broker_tool
     async def derivatives_snapshot(
-        view: Literal['put_call_ratio', 'price_gainers', 'price_losers', 'oi_gainers', 'oi_losers',
-                      'long_buildup', 'short_buildup', 'short_covering', 'long_unwinding'],
-        expiry: ExpiryBucket = 'NEAR', limit: PageSize = 100, offset: Offset = 0,
+        view: Literal['put_call_ratio', 'gainers_losers', 'oi_buildup'],
+        datatype: str | list[str] | None = None, expirytype: str | list[str] | None = None,
     ) -> dict[str, Any]:
         """Read NSE derivatives PCR, price/OI movers, or OI buildup. Expiry applies to movers and buildup."""
         if view == 'put_call_ratio':
-            data = await call('read', Read.PCR)
-        elif view in MOVERS:
-            data = await call('read', Read.MOVERS, {'datatype': MOVERS[view], 'expirytype': expiry})
-        else:
-            data = await call('read', Read.BUILDUP, {'datatype': BUILDUP[view], 'expirytype': expiry})
-        return _result(_page(data, limit, offset))
+            return _result(await call('read', Read.PCR))
+        endpoint = Read.MOVERS if view == 'gainers_losers' else Read.BUILDUP
+        payload = {key: value for key, value in {'datatype': datatype, 'expirytype': expirytype}.items()
+                   if value is not None}
+        return _result(await call('read', endpoint, payload))
 
     @broker_tool
-    async def instrument_lists(view: Literal['nse_intraday', 'bse_intraday', 'cautionary'],
-                         limit: PageSize = 100, offset: Offset = 0) -> dict[str, Any]:
+    async def instrument_lists(view: Literal['nse_intraday', 'bse_intraday', 'cautionary']) -> dict[str, Any]:
         """Read intraday eligible instruments or exchange cautionary scrips."""
         endpoint = {'nse_intraday': Read.NSE_INTRADAY, 'bse_intraday': Read.BSE_INTRADAY, 'cautionary': Read.CAUTION}
-        return _result(_page(await call('read', endpoint[view]), limit, offset))
+        return _result(await call('read', endpoint[view]))
 
     @broker_tool
-    async def account_snapshot(view: AccountView, limit: PageSize = 100, offset: Offset = 0) -> dict[str, Any]:
+    async def account_snapshot(view: AccountView) -> dict[str, Any]:
         """Read private profile, funds, holdings, positions, order book, or trade book."""
-        return _result(_page(await call('account', view), limit, offset))
+        return _result(await call('account', view))
 
     @broker_tool
-    async def order_details(unique_order_id: OrderID) -> dict[str, Any]:
+    async def order_details(unique_order_id: str) -> dict[str, Any]:
         """Read one order by its SmartAPI unique order ID from the order book."""
         return _result(await call('order_details', unique_order_id))
 
     @broker_tool
-    async def gtt_rules(page: Annotated[int, Field(ge=1, le=10_000)] = 1, count: PageSize = 25,
-                  status: Literal['FORALL', 'NEW', 'CANCELLED', 'ACTIVE', 'SENTTOEXCHANGE'] = 'FORALL') -> dict[str, Any]:
+    async def gtt_rules(status: list[str], page: int = 1, count: int = 25) -> dict[str, Any]:
         """List existing good-till-triggered rules."""
-        return _result(await call('read', Read.GTT_LIST, {'status': [status], 'page': page, 'count': count}))
+        return _result(await call('read', Read.GTT_LIST, {'status': status, 'page': page, 'count': count}))
 
     @broker_tool
-    async def gtt_rule_details(rule_id: Token) -> dict[str, Any]:
+    async def gtt_rule_details(id: Identifier) -> dict[str, Any]:
         """Read one existing good-till-triggered rule."""
-        return _result(await call('read', Read.GTT_DETAILS, {'id': rule_id}))
+        return _result(await call('read', Read.GTT_DETAILS, {'id': id}))
 
     @broker_tool
-    async def edis_transaction_status(request_id: Token) -> dict[str, Any]:
+    async def edis_transaction_status(ReqId: Identifier) -> dict[str, Any]:
         """Read the status of an existing eDIS request using its request ID."""
-        return _result(await call('read', Read.EDIS_STATUS, {'ReqId': request_id}))
+        return _result(await call('read', Read.EDIS_STATUS, {'ReqId': ReqId}))
 
     @broker_tool
-    async def estimate_margin(positions: Annotated[list[MarginPosition], Field(min_length=1, max_length=50)]) -> dict[str, Any]:
+    async def estimate_margin(positions: list[MarginPosition]) -> dict[str, Any]:
         """Calculate SmartAPI margin requirements for a hypothetical basket."""
-        rows = [{
-            'exchange': item.exchange, 'token': item.token, 'qty': item.quantity,
-            'price': item.price, 'productType': item.product, 'tradeType': item.side,
-        } for item in positions]
-        return _result(await call('read', Read.MARGIN, {'positions': rows}))
+        return _result(await call('read', Read.MARGIN, {'positions': [item.to_payload() for item in positions]}))
 
     @broker_tool
-    async def estimate_charges(orders: Annotated[list[ChargeOrder], Field(min_length=1, max_length=50)]) -> dict[str, Any]:
+    async def estimate_charges(orders: list[ChargeOrder]) -> dict[str, Any]:
         """Calculate brokerage and taxes for hypothetical orders."""
-        rows = [{
-            'exchange': item.exchange, 'token': item.token, 'symbol_name': item.symbol,
-            'quantity': str(item.quantity), 'price': str(item.price),
-            'product_type': item.product, 'transaction_type': item.side,
-        } for item in orders]
-        return _result(await call('read', Read.CHARGES, {'orders': rows}))
+        return _result(await call('read', Read.CHARGES, {'orders': [item.to_payload() for item in orders]}))
 
     @local_tool
     def server_status() -> dict[str, Any]:
@@ -422,16 +340,14 @@ def create_server(http: httpx.Client, *, public_ip: IPv4Address | None = None) -
         return _result(await call('action', Action.MODIFY_ORDER, order.to_payload()))
 
     @action_tool
-    async def cancel_order(order_id: OrderID, variety: OrderVariety) -> dict[str, Any]:
+    async def cancel_order(orderid: Identifier, variety: str) -> dict[str, Any]:
         """Cancel a live open order using its broker orderid and original order variety."""
-        return _result(await call('action', Action.CANCEL_ORDER, {'orderid': order_id, 'variety': variety}))
+        return _result(await call('action', Action.CANCEL_ORDER, {'orderid': orderid, 'variety': variety}))
 
     @action_tool
     async def convert_position(position: PositionConversion) -> dict[str, Any]:
         """Change the product of an existing position. Copy position attributes from the positions snapshot."""
-        payload = position.to_payload()
-        payload['quantity'] = position.quantity
-        return _result(await call('action', Action.CONVERT_POSITION, payload))
+        return _result(await call('action', Action.CONVERT_POSITION, position.to_payload()))
 
     @action_tool
     async def create_gtt_rule(rule: CreateGTTRule) -> dict[str, Any]:
@@ -444,27 +360,25 @@ def create_server(http: httpx.Client, *, public_ip: IPv4Address | None = None) -
         return _result(await call('action', Action.MODIFY_GTT_RULE, rule.to_payload()))
 
     @action_tool
-    async def cancel_gtt_rule(rule_id: Token, exchange: GTTExchange, token: Token) -> dict[str, Any]:
+    async def cancel_gtt_rule(id: Identifier, exchange: str, symboltoken: Identifier) -> dict[str, Any]:
         """Cancel a live good-till-triggered rule."""
         return _result(await call('action', Action.CANCEL_GTT_RULE, {
-            'id': rule_id, 'exchange': exchange, 'symboltoken': token,
+            'id': id, 'exchange': exchange, 'symboltoken': symboltoken,
         }))
 
     @action_tool
-    async def initiate_edis(isin: Annotated[str, StringConstraints(pattern=r'^[A-Z]{2}[A-Z0-9]{9}[0-9]$')],
-                            quantity: Quantity) -> dict[str, Any]:
+    async def initiate_edis(isin: str, quantity: Number) -> dict[str, Any]:
         """Request eDIS authorization details for completion on the CDSL website.
 
         If already registered today, return status 'already_registered' and the ReqId for edis_transaction_status.
         """
-        return _result(await call('action', Action.INITIATE_EDIS, {'isin': isin, 'quantity': str(quantity)}))
+        return _result(await call('action', Action.INITIATE_EDIS, {'isin': isin, 'quantity': quantity}))
 
     @action_tool
-    async def generate_edis_tpin(dp_id: Token, request_id: Token, boid: Token,
-                                 pan: Annotated[str, StringConstraints(pattern=r'^[A-Z]{5}[0-9]{4}[A-Z]$')]) -> dict[str, Any]:
+    async def generate_edis_tpin(dpId: Identifier, ReqId: Identifier, boid: Identifier, pan: str) -> dict[str, Any]:
         """Request a CDSL TPIN for eDIS. Enter the TPIN and OTP directly on the CDSL website."""
         return _result(await call('action', Action.GENERATE_EDIS_TPIN, {
-            'dpId': dp_id, 'ReqId': request_id, 'boid': boid, 'pan': pan,
+            'dpId': dpId, 'ReqId': ReqId, 'boid': boid, 'pan': pan,
         }))
 
     @action_tool

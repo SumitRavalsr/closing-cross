@@ -77,7 +77,23 @@ Client tokens grant access to private broker data. Connected apps may send tool 
 | Local only · eDIS and session actions | `initiate_edis`, `generate_edis_tpin`, `logout_broker_session` |
 | Connectivity | `server_status` checks the MCP connection without starting a broker session |
 
-Dates and times passed to historical tools are local IST without an offset. Historical data and selected list tools take `limit` and `offset`. Their list results give `next_offset` where more rows exist. WebSocket tools collect new events for up to 15 seconds and return a batch. To convert raw market tick prices, divide currency prices by 10,000,000 and other prices by 100. [Angel One SmartAPI](https://smartapi.angelone.in/docs)
+REST tools use SmartAPI request field names and return the broker's data in `data`. Refresh `tools/list` after upgrading and update callers using the earlier parameter names or page objects. Historical data and other REST lists return the full broker response for each request. GTT rules still take SmartAPI's own `status` array, `page` and `count`. [Angel One SmartAPI](https://smartapi.angelone.in/docs)
+
+Example arguments for `historical_data`:
+
+```json
+{
+  "exchange": "NSE",
+  "symboltoken": "2885",
+  "interval": "FIVE_MINUTE",
+  "fromdate": "2026-09-01 09:15",
+  "todate": "2026-11-30 15:30"
+}
+```
+
+Use IST for `fromdate` and `todate`. Split date ranges only as needed to fit SmartAPI's interval-specific date windows. The candles are directly in `data`, instead of a nested page object. Quotes use `exchangeTokens`, searches use `searchscrip`, option Greeks use `name` and `expirydate`, and the margin calculator accepts each position's `qty`, `productType`, `tradeType` and optional `orderType`. [SmartAPI historical requests](https://smartapi.angelone.in/docs/MarketData)
+
+`market_ticks` accepts SmartAPI's numeric subscription `mode` and `tokenList` entries with `exchangeType` and `tokens`. WebSocket tools use `seconds` and `limit` to determine when a capture ends. To convert raw market tick prices, divide currency prices by 10,000,000 and other prices by 100. [SmartAPI WebSocket contract](https://smartapi.angelone.in/docs/MarketData)
 
 Order placement returns a broker acknowledgement. Use `account_snapshot` with `view=order_book` or `order_details` with the unique order ID to check status and fills. Modification and cancellation take the ordinary `orderid`. If an action errors, check its broker state before requesting it again. Broker entitlements and exchange rules apply.
 
