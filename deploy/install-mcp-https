@@ -1,0 +1,48 @@
+#!/bin/bash
+set -euo pipefail
+
+if (( EUID != 0 || $# != 1 )); then
+    echo "Run as root: bash deploy/install-mcp-https VPS_PUBLIC_IPV4" >&2
+    exit 2
+fi
+
+cd -- "$(dirname -- "$0")/.."
+export MCP_PUBLIC_IP
+MCP_PUBLIC_IP=$(python3 - "$1" <<'PY'
+import ipaddress
+import sys
+
+try:
+    address = ipaddress.IPv4Address(sys.argv[1])
+except ValueError:
+    sys.exit('Supply the VPS public IPv4 address.')
+if not address.is_global or address.is_multicast:
+    sys.exit('Supply the VPS public IPv4 address.')
+print(address)
+PY
+)
+
+if [[ ! -s /etc/closing-cross/angel.json.cred ]]; then
+    echo "Provision the encrypted broker credential with deploy/provision-angel-credentials first." >&2
+    exit 1
+fi
+
+compose=(docker compose --env-file /dev/null -p closing-cross-prod -f compose.prod.yaml)
+if [[ -n "$(ss -Hlt 'sport = :443')" ]] && ! "${compose[@]}" port https 443 >/dev/null 2>&1; then
+    echo "TCP port 443 is occupied. Check the VPS listener before installing." >&2
+    exit 1
+fi
+"${compose[@]}" config --quiet
+"${compose[@]}" pull https
+"${compose[@]}" run --rm --no-deps https caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+"${compose[@]}" build mcp
+
+install -d -o root -g 65532 -m 0750 /etc/closing-cross/mcp-tokens
+umask 077
+printf 'MCP_PUBLIC_IP=%s\n' "$MCP_PUBLIC_IP" > /etc/closing-cross/https.env
+install -o root -g root -m 0644 deploy/closing-cross-mcp.service /etc/systemd/system/closing-cross-mcp.service
+systemctl daemon-reload
+systemctl enable closing-cross-mcp.service
+systemctl restart closing-cross-mcp.service
+"${compose[@]}" ps
+printf '\nHTTPS endpoint: https://%s/mcp\n' "$MCP_PUBLIC_IP"

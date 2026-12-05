@@ -1,0 +1,28 @@
+#!/usr/bin/python3
+import hashlib
+import os
+import re
+import secrets
+import sys
+from pathlib import Path
+
+if os.geteuid() != 0 or not sys.stdout.isatty():
+    sys.exit('Run as root in a private VPS terminal.')
+if len(sys.argv) != 2 or not re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,31}', sys.argv[1]):
+    sys.exit('Usage: python3 deploy/create-mcp-token DEVICE_LABEL')
+
+token_dir = Path('/etc/closing-cross/mcp-tokens')
+token_dir.mkdir(mode=0o750, exist_ok=True)
+os.chown(token_dir, 0, 65532)
+token_dir.chmod(0o750)
+path = token_dir / (sys.argv[1] + '.sha256')
+token = secrets.token_hex(32)
+try:
+    with path.open('x', encoding='ascii') as output:
+        output.write(hashlib.sha256(token.encode()).hexdigest() + '\n')
+        os.fchown(output.fileno(), 0, 65532)
+        os.fchmod(output.fileno(), 0o640)
+except FileExistsError:
+    sys.exit('This device label already has a token. Choose a new label or revoke the old one.')
+
+print(token)
